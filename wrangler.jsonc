@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "dev-tv",
+  "main": ".open-next/worker.js",
+  "//": "兼容日期 >= 2026-11-17 才默认支持 request.signal 客户端断连；nodejs_compat 在该日期后默认开启",
+  "compatibility_date": "2026-12-02",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "observability": {
+    "enabled": true
+  }
+}
