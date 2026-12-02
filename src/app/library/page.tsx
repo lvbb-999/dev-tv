@@ -29,7 +29,7 @@ export default function LibraryPage() {
 function LibraryContent() {
   const router = useRouter();
   const sp = useSearchParams();
-  const source = sp.get('source') || 'maoyan';
+  const source = sp.get('source') || 'lizi';
   const type = sp.get('type') || 'hot';
   const genre = sp.get('genre') || '全部';
   const area = sp.get('area') || '全部';

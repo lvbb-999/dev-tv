@@ -18,8 +18,8 @@ export const dynamic = 'force-dynamic';
 
 const CACHE_TTL_SECONDS = 30 * 60;
 const PAGE_SIZE = 24;
-const UPSTREAM_PAGES_BASE = 4;
-const UPSTREAM_PAGES_MAX = 8;
+const UPSTREAM_PAGES_BASE = 3;
+const UPSTREAM_PAGES_MAX = 6;
 
 interface RawPage {
   list: unknown[];
@@ -29,14 +29,14 @@ interface RawPage {
 
 async function fetchRawPage(
   source: { api: string; key: string },
-  cat: { key: string; params: string },
+  queryStr: string,
   upstreamPg: number,
   headers: Record<string, string>,
 ): Promise<RawPage | null> {
   const base = source.api.replace(/\/+$/, '');
-  const cacheKey = `library:rp:v2:${source.key}:${cat.key}:${upstreamPg}`;
+  const cacheKey = `library:rp:v3:${source.key}:${queryStr}:${upstreamPg}`;
   const cached = await withEdgeCache(cacheKey, CACHE_TTL_SECONDS, async () => {
-    const res = await fetchUpstream(`${base}?${cat.params}&pg=${upstreamPg}`, {
+    const res = await fetchUpstream(`${base}?${queryStr}&pg=${upstreamPg}`, {
       timeoutMs: 12000,
       retries: 0,
       headers,
@@ -47,8 +47,13 @@ async function fetchRawPage(
       pagecount?: number | string;
       total?: number | string;
     };
+    const list = Array.isArray(data.list) ? data.list : [];
+    // 避免把上游临时异常返回的空列表写入长期缓存
+    if (list.length === 0 && upstreamPg === 1) {
+      throw new Error('Empty list from upstream');
+    }
     return {
-      list: Array.isArray(data.list) ? data.list : [],
+      list,
       pagecount: Math.max(1, parseInt(String(data.pagecount ?? '1'), 10) || 1),
       total: parseInt(String(data.total ?? 0), 10) || 0,
     } satisfies RawPage;
@@ -61,17 +66,15 @@ async function handleGet(req: Request) {
   if (guarded) return guarded;
 
   const sp = new URL(req.url).searchParams;
-  const sourceKey = sp.get('source') || 'maoyan';
+  // 默认改为字段最完整的量子资源，避免猫眼/360部分接口缺字段导致筛选为空
+  const sourceKey = sp.get('source') || 'lizi';
   const type = sp.get('type') || 'hot';
   const genre = sp.get('genre') || '';
   const area = sp.get('area') || '';
   const sort = sp.get('sort') || 'hot';
   const page = Math.min(50, Math.max(1, parseInt(sp.get('pg') || '1', 10) || 1));
 
-  const source = LIBRARY_SOURCES[sourceKey];
-  if (!source) {
-    return NextResponse.json({ error: '未知的资源片库' }, { status: 400 });
-  }
+  const source = LIBRARY_SOURCES[sourceKey] || LIBRARY_SOURCES.lizi;
   const cat = source.categories.find((c) => c.key === type) || source.categories[0];
 
   const base = source.api.replace(/\/+$/, '');
@@ -86,7 +89,13 @@ async function handleGet(req: Request) {
     ...cmsRequestHeaders(),
   };
 
-  // 抓取上游页面构建样本池：不把 genre/area/sort 放进原始缓存键，避免筛选组合各自缓存空结果。
+  // 构建透传给 MacCMS 上游的查询参数
+  const upstreamParams = new URLSearchParams(cat.params);
+  const hasAreaFilter = Boolean(area && area !== '全部' && area !== '其他');
+  const hasGenreFilter = Boolean(genre && genre !== '全部' && genre !== '其他');
+  if (hasAreaFilter) upstreamParams.set('area', area);
+  if (hasGenreFilter) upstreamParams.set('class', genre);
+
   const wantUpstream = Math.min(
     UPSTREAM_PAGES_MAX,
     UPSTREAM_PAGES_BASE + Math.max(0, page - 1),
@@ -94,13 +103,26 @@ async function handleGet(req: Request) {
   const upstreamPages: number[] = [];
   for (let i = 1; i <= wantUpstream; i++) upstreamPages.push(i);
 
-  const results = await Promise.allSettled(
-    upstreamPages.map((n) => fetchRawPage(source, cat, n, headers)),
+  let results = await Promise.allSettled(
+    upstreamPages.map((n) => fetchRawPage(source, upstreamParams.toString(), n, headers)),
   );
 
-  const rawPages: RawPage[] = [];
+  let rawPages: RawPage[] = [];
   for (const r of results) {
     if (r.status === 'fulfilled' && r.value) rawPages.push(r.value);
+  }
+
+  let upstreamFiltered = hasAreaFilter || hasGenreFilter;
+
+  // 兜底机制：如果部分采集站不支持 area/class 透传参数导致返回空，则回退拉取基础分类并在本地内存过滤
+  if (rawPages.length === 0 && upstreamFiltered) {
+    upstreamFiltered = false;
+    results = await Promise.allSettled(
+      upstreamPages.map((n) => fetchRawPage(source, cat.params, n, headers)),
+    );
+    for (const r of results) {
+      if (r.status === 'fulfilled' && r.value) rawPages.push(r.value);
+    }
   }
 
   const upstreamPageCount = rawPages[0]?.pagecount ?? 1;
@@ -115,10 +137,9 @@ async function handleGet(req: Request) {
   });
 
   const facets = libraryFacets(pool);
-  const filtered = filterAndSortLibrary(pool, { genre, area, sort });
+  const filtered = filterAndSortLibrary(pool, { genre, area, sort, upstreamFiltered });
   const totalFiltered = filtered.length;
   const pageCount = Math.max(1, Math.ceil(totalFiltered / PAGE_SIZE));
-  // 若当前池已到末尾但上游还有页，允许前端继续请求下一页（会触发抓更多上游页）
   const hasMoreUpstream = wantUpstream < upstreamPageCount;
   const effectivePageCount = hasMoreUpstream ? Math.max(pageCount, page + 1) : pageCount;
   const start = (page - 1) * PAGE_SIZE;
