@@ -107,7 +107,7 @@ async function handleGet(req: Request) {
     upstreamPages.map((n) => fetchRawPage(source, upstreamParams.toString(), n, headers)),
   );
 
-  let rawPages: RawPage[] = [];
+  const rawPages: RawPage[] = [];
   for (const r of results) {
     if (r.status === 'fulfilled' && r.value) rawPages.push(r.value);
   }
