@@ -52,10 +52,16 @@ describe('library-catalog', () => {
     expect(normalizeGenre('喜剧', '', '')).toBe('喜剧');
     expect(normalizeGenre('', '都市,爱情', '')).toBe('都市');
     expect(normalizeGenre('', '', '动作片')).toBe('动作');
+    expect(normalizeGenre('', '', '剧情片')).toBe('剧情');
+    expect(normalizeGenre('', '', '')).toBe('其他'); // 不再兜底为剧情
     expect(normalizeArea('中国大陆')).toBe('大陆');
     expect(normalizeArea('美国 / 英国')).toBe('欧美');
     expect(normalizeArea('日本')).toBe('日本');
     expect(normalizeArea('')).toBe('其他');
+    // 从 type_name 推断地区（源常缺 vod_area）
+    expect(normalizeArea('', '国产剧')).toBe('大陆');
+    expect(normalizeArea('', '台湾剧')).toBe('台湾');
+    expect(normalizeArea('', '日韩动漫')).toBe('日本');
   });
 
   it('映射上游字段并回退豆瓣评分', () => {

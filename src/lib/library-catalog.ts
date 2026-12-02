@@ -146,7 +146,7 @@ export interface LibraryResponse {
   partial: boolean;
 }
 
-/** 从 vod_class / vod_tag / type_name 中识别主要题材 */
+/** 从 vod_class / vod_tag / type_name 中识别主要题材。未识别时返回“其他”，避免把未知全归为剧情。 */
 export function normalizeGenre(...raw: unknown[]): string {
   const text = raw.map((v) => String(v || '')).join(',');
   // 按文本中出现的位置取第一个题材，避免固定列表顺序压过真实标签顺序
@@ -159,25 +159,33 @@ export function normalizeGenre(...raw: unknown[]): string {
       bestIndex = idx;
     }
   }
+  // 常见 MacCMS type_name 后缀："动作片"、"爱情片" 等
+  const suffixMatch = text.match(/(喜剧|爱情|动作|惊悚|悬疑|科幻|恐怖|都市|家庭|动画|纪录片|剧情|战争|犯罪|奇幻|冒险|古装|武侠|历史|传记|音乐|歌舞|运动|西部)[片剧]?/);
+  if (suffixMatch) {
+    const g = suffixMatch[1];
+    const idx = text.indexOf(suffixMatch[0]);
+    if (!best || idx < bestIndex) {
+      best = g === '冒险' ? '动作' : g === '犯罪' ? '悬疑' : g === '战争' ? '动作' : g === '奇幻' ? '科幻' : g === '古装' || g === '武侠' || g === '历史' || g === '传记' ? '剧情' : g === '音乐' || g === '歌舞' || g === '运动' || g === '西部' ? '其他' : g;
+      bestIndex = idx;
+    }
+  }
   if (best) return best;
-  // 常见同义写法
-  if (/搞笑|喜剧/.test(text)) return '喜剧';
-  if (/恋爱|爱情/.test(text)) return '爱情';
-  if (/惊悚|恐怖/.test(text)) return '惊悚';
-  if (/冒险|动作/.test(text)) return '动作';
-  return '剧情';
+  if (/搞笑/.test(text)) return '喜剧';
+  if (/恋爱/.test(text)) return '爱情';
+  return '其他';
 }
 
-/** 把 vod_area 归一化为地区大类 */
-export function normalizeArea(raw: unknown): string {
-  const text = String(raw || '').trim();
-  if (!text || text === '未知') return '其他';
-  if (/大陆|中国|内地|中国大陆/.test(text)) return '大陆';
-  if (/香港|港/.test(text)) return '香港';
-  if (/台湾|台/.test(text)) return '台湾';
-  if (/日本|日剧/.test(text)) return '日本';
-  if (/韩国|韩剧/.test(text)) return '韩国';
-  if (/美国|英国|法国|德国|欧洲|加拿大|欧美|好莱坞|印度|泰国|西班牙|意大利/.test(text)) return '欧美';
+/** 把 vod_area / type_name 等归一化为地区大类。type_name 常含“国产剧/台湾剧”等强信号。 */
+export function normalizeArea(...raw: unknown[]): string {
+  const text = raw.map((v) => String(v || '')).join(' ');
+  if (/大陆|中国|内地|中国大陆|国产剧|国产动漫|大陆综艺|大陆动漫/.test(text)) return '大陆';
+  if (/台湾|台剧|港台剧/.test(text)) return '台湾';
+  if (/香港|港剧|港漫/.test(text)) return '香港';
+  if (/日本|日剧|日韩动漫|日漫/.test(text) && !/韩国|韩剧/.test(text)) return '日本';
+  if (/韩国|韩剧|韩漫/.test(text)) return '韩国';
+  if (/美国|英国|法国|德国|欧洲|加拿大|欧美|好莱坞|印度|泰国|西班牙|意大利|海外剧|欧美剧|欧美综艺/.test(text)) return '欧美';
+  const trimmed = raw.map((v) => String(v || '').trim()).join('');
+  if (!trimmed || trimmed === '未知') return '其他';
   return '其他';
 }
 
@@ -198,7 +206,7 @@ export function mapLibraryItems(rawList: unknown[], source: LibrarySourceConfig)
       poster: String(item.vod_pic || ''),
       score: Number.isFinite(score) && score > 0 ? Math.min(10, score) : null,
       year: /^\d{4}$/.test(String(item.vod_year || '')) ? String(item.vod_year) : '',
-      area: normalizeArea(item.vod_area),
+      area: normalizeArea(item.vod_area, item.type_name),
       genre: normalizeGenre(item.vod_class, item.vod_tag, item.type_name),
       remarks: String(item.vod_remarks || blurb || '正片').slice(0, 30),
       hits: Number(item.vod_hits ?? 0) || 0,
