@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { guardRequest } from '@/lib/api-guard';
 import { fetchDoubanRecommend } from '@/lib/douban';
+import { withEdgeCache } from '@/lib/edge-cache';
 
 export const runtime = 'nodejs';
 
@@ -16,8 +17,14 @@ export async function GET(req: Request) {
   const pageSize = Math.min(50, Math.max(1, parseInt(url.searchParams.get('pageSize') || '25', 10) || 25));
 
   try {
-    const items = await fetchDoubanRecommend(type, tag, pageStart, pageSize);
-    return NextResponse.json({ items });
+    const key = `douban:v1:${type}:${tag}:${pageStart}:${pageSize}`;
+    const cached = await withEdgeCache(key, 30 * 60, () =>
+      fetchDoubanRecommend(type, tag, pageStart, pageSize)
+    );
+    return NextResponse.json(
+      { items: cached.value },
+      { headers: { 'Cache-Control': cached.cacheControl, 'X-Edge-Cache': cached.hit ? 'HIT' : 'MISS' } }
+    );
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : '豆瓣推荐获取失败' },

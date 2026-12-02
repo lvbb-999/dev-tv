@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { guardRequest } from '@/lib/api-guard';
 import { fetchHotList, isHotListId } from '@/lib/douban-weekly';
+import { withEdgeCache } from '@/lib/edge-cache';
 
 export const runtime = 'nodejs';
 
@@ -15,8 +16,11 @@ export async function GET(req: Request) {
   }
 
   try {
-    const items = await fetchHotList(id);
-    return NextResponse.json({ items });
+    const cached = await withEdgeCache(`hotlist:v1:${id}`, 60 * 60, () => fetchHotList(id));
+    return NextResponse.json(
+      { items: cached.value },
+      { headers: { 'Cache-Control': cached.cacheControl, 'X-Edge-Cache': cached.hit ? 'HIT' : 'MISS' } }
+    );
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : '榜单获取失败' },
